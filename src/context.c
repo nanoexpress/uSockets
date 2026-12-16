@@ -59,12 +59,20 @@ void us_socket_context_close(int ssl, struct us_socket_context_t *context) {
         ls = nextLS;
     }
 
-    /* Then close all regular sockets */
-    struct us_socket_t *s = context->head_sockets;
+    /* Then close all regular sockets, always the first one left: on_close may have closed others */
+    while (context->head_sockets) {
+        us_socket_close(ssl, context->head_sockets, 0, 0);
+    }
+
+    /* And those in the low-priority queue, which are not in the list of their context */
+    struct us_socket_t *s = context->loop->data.low_prio_head;
     while (s) {
-        struct us_socket_t *nextS = s->next;
-        us_socket_close(ssl, s, 0, 0);
-        s = nextS;
+        if (s->context == context) {
+            us_socket_close(ssl, s, 0, 0);
+            s = context->loop->data.low_prio_head;
+        } else {
+            s = s->next;
+        }
     }
 }
 

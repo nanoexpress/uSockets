@@ -43,6 +43,10 @@ void *sni_find(void *sni, const char *hostname);
 #include <wolfssl/openssl/dh.h>
 #endif
 
+/* The most one read decrypts to: its own length, and a record that began in the read before. So no input is left when
+ * on_data is called, in which any write would drop it */
+#define SSL_READ_OUTPUT_LENGTH (LIBUS_RECV_BUFFER_LENGTH + 16 * 1024)
+
 struct loop_ssl_data {
     char *ssl_read_input, *ssl_read_output;
     unsigned int ssl_read_input_length;
@@ -236,13 +240,13 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
     int read = 0;
     restart:
     while (1) {
-        int just_read = SSL_read(s->ssl, loop_ssl_data->ssl_read_output + LIBUS_RECV_BUFFER_PADDING + read, LIBUS_RECV_BUFFER_LENGTH - read);
+        int just_read = SSL_read(s->ssl, loop_ssl_data->ssl_read_output + LIBUS_RECV_BUFFER_PADDING + read, SSL_READ_OUTPUT_LENGTH - read);
 
         if (just_read <= 0) {
             int err = SSL_get_error(s->ssl, just_read);
 
             // as far as I know these are the only errors we want to handle
-            if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) {
+            if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE && err != SSL_ERROR_ZERO_RETURN) {
 
                 // clear per thread error queue if it may contain something
                 if (err == SSL_ERROR_SSL || err == SSL_ERROR_SYSCALL) {
@@ -259,8 +263,8 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
                     s->ssl_read_wants_write = 1;
                 }
 
-                // assume we emptied the input buffer fully or error here as well!
-                if (loop_ssl_data->ssl_read_input_length) {
+                // assume we emptied the input buffer fully or error here as well! (what follows a close_notify does not count)
+                if (loop_ssl_data->ssl_read_input_length && err != SSL_ERROR_ZERO_RETURN) {
                     return us_internal_ssl_socket_close(s, 0, NULL);
                 }
 
@@ -284,7 +288,7 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
         read += just_read;
 
         // at this point we might be full and need to emit the data to application and start over
-        if (read == LIBUS_RECV_BUFFER_LENGTH) {
+        if (read == SSL_READ_OUTPUT_LENGTH) {
 
             context = (struct us_internal_ssl_socket_context_t *) us_socket_context(0, &s->s);
 
@@ -319,8 +323,9 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
 
         //exit(-2);
 
-        // not correct anyways!
-        s = us_internal_ssl_socket_close(s, 0, NULL);
+        // as for a TCP FIN: ssl_on_end closes, but on_data may have moved the socket to a context that does not
+        context = (struct us_internal_ssl_socket_context_t *) us_socket_context(0, &s->s);
+        s = (struct us_internal_ssl_socket_t *) context->sc.on_end(&s->s);
 
         //us_
     }
@@ -355,7 +360,7 @@ void us_internal_init_loop_ssl_data(struct us_loop_t *loop) {
     if (!loop->data.ssl_data) {
         struct loop_ssl_data *loop_ssl_data = malloc(sizeof(struct loop_ssl_data));
 
-        loop_ssl_data->ssl_read_output = malloc(LIBUS_RECV_BUFFER_LENGTH + LIBUS_RECV_BUFFER_PADDING * 2);
+        loop_ssl_data->ssl_read_output = malloc(SSL_READ_OUTPUT_LENGTH + LIBUS_RECV_BUFFER_PADDING * 2);
 
         OPENSSL_init_ssl(0, NULL);
 
@@ -536,7 +541,6 @@ SSL_CTX *create_ssl_context_from_options(struct us_socket_context_options_t opti
 
 /* Returns a servername's userdata if any */
 void *us_internal_ssl_socket_context_find_server_name_userdata(struct us_internal_ssl_socket_context_t *context, const char *hostname_pattern) {
-    printf("finding %s\n", hostname_pattern);
     
     /* We can use sni_find because looking up a "wildcard pattern" will match the exact literal "wildcard pattern" first,
      * before it matches by the very wildcard itself, so it works fine (exact match is the only thing we care for here) */
@@ -598,7 +602,11 @@ SSL_CTX *resolve_context(struct us_internal_ssl_socket_context_t *context, const
             return NULL;
         }
 
+        /* It may write to other sockets, after which the handshake goes on with the state of its own */
+        struct loop_ssl_data *loop_ssl_data = (struct loop_ssl_data *) context->sc.loop->data.ssl_data;
+        struct loop_ssl_data handshake = *loop_ssl_data;
         context->on_server_name(context, hostname);
+        *loop_ssl_data = handshake;
 
         /* Last try */
         user = sni_find(context->sni, hostname);

@@ -21,10 +21,16 @@
 #include "internal/internal.h"
 #include <stdlib.h>
 
-/* The loop has 2 fallthrough polls */
+/* The loop has 3 fallthrough polls */
 void us_internal_loop_data_init(struct us_loop_t *loop, void (*wakeup_cb)(struct us_loop_t *loop),
     void (*pre_cb)(struct us_loop_t *loop), void (*post_cb)(struct us_loop_t *loop)) {
     loop->data.sweep_timer = us_create_timer(loop, 1, 0);
+#ifdef LIBUS_USE_LIBUV
+    /* Not fallthrough: libuv waits for nothing that is not polled, as the listen socket while this runs */
+    loop->data.accept_timer = us_create_timer(loop, 0, 0);
+#else
+    loop->data.accept_timer = us_create_timer(loop, 1, 0);
+#endif
     loop->data.recv_buf = malloc(LIBUS_RECV_BUFFER_LENGTH + LIBUS_RECV_BUFFER_PADDING * 2);
     loop->data.ssl_data = 0;
     loop->data.head = 0;
@@ -49,6 +55,7 @@ void us_internal_loop_data_free(struct us_loop_t *loop) {
     free(loop->data.recv_buf);
 
     us_timer_close(loop->data.sweep_timer);
+    us_timer_close(loop->data.accept_timer);
     us_internal_async_close(loop->data.wakeup_async);
 }
 
@@ -178,6 +185,15 @@ void sweep_timer_cb(struct us_internal_callback_t *cb) {
     us_internal_timer_sweep(cb->loop);
 }
 
+/* Polls the listen sockets again that accept failed for */
+void accept_timer_cb(struct us_internal_callback_t *cb) {
+    for (struct us_socket_context_t *context = cb->loop->data.head; context; context = context->next) {
+        for (struct us_listen_socket_t *ls = context->head_listen_sockets; ls; ls = (struct us_listen_socket_t *) ls->s.next) {
+            us_poll_change(&ls->s.p, cb->loop, LIBUS_SOCKET_READABLE);
+        }
+    }
+}
+
 long long us_loop_iteration_number(struct us_loop_t *loop) {
     return loop->data.iteration_nr;
 }
@@ -268,12 +284,13 @@ void us_internal_dispatch_ready_poll(struct us_poll_t *p, int error, int events)
 
                 LIBUS_SOCKET_DESCRIPTOR client_fd = bsd_accept_socket(us_poll_fd(p), &addr);
                 if (client_fd == LIBUS_SOCKET_ERROR) {
-                    /* Todo: start timer here */
-
+                    /* Out of descriptors the connection goes on waiting, and is reported again and again: try it in 1 ms */
+                    if (!bsd_would_block()) {
+                        struct us_loop_t *loop = us_socket_context(0, &listen_socket->s)->loop;
+                        us_poll_change(p, loop, 0);
+                        us_timer_set(loop->data.accept_timer, (void (*)(struct us_timer_t *)) accept_timer_cb, 1, 0);
+                    }
                 } else {
-
-                    /* Todo: stop timer if any */
-
                     do {
                         struct us_socket_context_t *context = us_socket_context(0, &listen_socket->s);
                         /* See if we want to export the FD or keep it here (this event can be unset) */
@@ -359,8 +376,8 @@ void us_internal_dispatch_ready_poll(struct us_poll_t *p, int error, int events)
 
                     /* If we filled the entire recv buffer, we need to immediately read again since otherwise a
                      * pending hangup event in the same even loop iteration can close the socket before we get
-                     * the chance to read again next iteration */
-                    if (length == LIBUS_RECV_BUFFER_LENGTH && s && !us_socket_is_closed(0, s)) {
+                     * the chance to read again next iteration. Unless on_data has paused the socket */
+                    if (length == LIBUS_RECV_BUFFER_LENGTH && s && !us_socket_is_closed(0, s) && (us_poll_events(&s->p) & LIBUS_SOCKET_READABLE)) {
                         goto read_more;
                     }
 
