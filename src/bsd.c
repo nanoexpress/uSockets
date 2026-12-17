@@ -774,7 +774,20 @@ LIBUS_SOCKET_DESCRIPTOR bsd_create_connect_socket_unix(const char *server_path, 
         return LIBUS_SOCKET_ERROR;
     }
 
+#ifdef _WIN32
     connect(fd, (struct sockaddr *)&server_address, size);
+#else
+    if (connect(fd, (struct sockaddr *)&server_address, size) && errno != EINPROGRESS && errno != EAGAIN) {
+        /* A path nobody listens on fails at once, and on macOS the loop never hears of such a socket again: in its
+         * place goes one whose peer has left, which every loop sees fail */
+        int pair[2];
+        if (!socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) {
+            bsd_close_socket(fd);
+            close(pair[1]);
+            fd = bsd_set_nonblocking(apple_no_sigpipe(pair[0]));
+        }
+    }
+#endif
 
     return fd;
 }
