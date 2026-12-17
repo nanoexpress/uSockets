@@ -455,6 +455,19 @@ int bsd_send(LIBUS_SOCKET_DESCRIPTOR fd, const char *buf, int length, int msg_mo
 #endif
 }
 
+int bsd_socket_error(LIBUS_SOCKET_DESCRIPTOR fd) {
+    int error = 0;
+#ifdef _WIN32
+    int length = sizeof(error);
+#else
+    socklen_t length = sizeof(error);
+#endif
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (char *) &error, &length)) {
+        return -1;
+    }
+    return error;
+}
+
 int bsd_would_block() {
 #ifdef _WIN32
     return WSAGetLastError() == WSAEWOULDBLOCK;

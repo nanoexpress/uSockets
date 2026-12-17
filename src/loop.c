@@ -325,6 +325,14 @@ void us_internal_dispatch_ready_poll(struct us_poll_t *p, int error, int events)
             }
 
             if (events & LIBUS_SOCKET_WRITABLE) {
+                /* A socket whose reading is paused does not see the peer go: epoll reports the error of a reset
+                 * whatever is polled for, kqueue (macOS) only as writable, and the send that follows fails without
+                 * a word. Its error is asked for then, and the socket closed on one */
+                if (!(us_poll_events(p) & LIBUS_SOCKET_READABLE) && bsd_socket_error(us_poll_fd(p))) {
+                    us_socket_close(0, s, 0, NULL);
+                    return;
+                }
+
                 /* Note: if we failed a write as a socket of one loop then adopted
                  * to another loop, this will be wrong. Absurd case though */
                 s->context->loop->data.last_write_failed = 0;
