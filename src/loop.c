@@ -319,6 +319,14 @@ void us_internal_dispatch_ready_poll(struct us_poll_t *p, int error, int events)
 
             /* Such as epollerr epollhup */
             if (error) {
+                /* A reset can come right behind data, which the kernel still has. libuv reports only the error, so
+                 * that data is read first while reading is polled for; the read that fails ends it */
+                while (us_poll_events(&s->p) & LIBUS_SOCKET_READABLE) {
+                    int length = bsd_recv(us_poll_fd(&s->p), s->context->loop->data.recv_buf + LIBUS_RECV_BUFFER_PADDING, LIBUS_RECV_BUFFER_LENGTH, 0);
+                    if (length <= 0) break;
+                    s = s->context->on_data(s, s->context->loop->data.recv_buf + LIBUS_RECV_BUFFER_PADDING, length);
+                    if (!s || us_socket_is_closed(0, s)) return;
+                }
                 /* Todo: decide what code we give here */
                 s = us_socket_close(0, s, 0, NULL);
                 return;
