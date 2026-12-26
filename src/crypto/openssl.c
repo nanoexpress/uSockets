@@ -43,6 +43,10 @@ void *sni_find(void *sni, const char *hostname);
 #include <wolfssl/openssl/dh.h>
 #endif
 
+/* The most one read decrypts to: its own length, and a record that began in the read before. So no input is left when
+ * on_data is called, in which any write would drop it */
+#define SSL_READ_OUTPUT_LENGTH (LIBUS_RECV_BUFFER_LENGTH + 16 * 1024)
+
 struct loop_ssl_data {
     char *ssl_read_input, *ssl_read_output;
     unsigned int ssl_read_input_length;
@@ -236,7 +240,7 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
     int read = 0;
     restart:
     while (1) {
-        int just_read = SSL_read(s->ssl, loop_ssl_data->ssl_read_output + LIBUS_RECV_BUFFER_PADDING + read, LIBUS_RECV_BUFFER_LENGTH - read);
+        int just_read = SSL_read(s->ssl, loop_ssl_data->ssl_read_output + LIBUS_RECV_BUFFER_PADDING + read, SSL_READ_OUTPUT_LENGTH - read);
 
         if (just_read <= 0) {
             int err = SSL_get_error(s->ssl, just_read);
@@ -284,7 +288,7 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
         read += just_read;
 
         // at this point we might be full and need to emit the data to application and start over
-        if (read == LIBUS_RECV_BUFFER_LENGTH) {
+        if (read == SSL_READ_OUTPUT_LENGTH) {
 
             context = (struct us_internal_ssl_socket_context_t *) us_socket_context(0, &s->s);
 
@@ -355,7 +359,7 @@ void us_internal_init_loop_ssl_data(struct us_loop_t *loop) {
     if (!loop->data.ssl_data) {
         struct loop_ssl_data *loop_ssl_data = malloc(sizeof(struct loop_ssl_data));
 
-        loop_ssl_data->ssl_read_output = malloc(LIBUS_RECV_BUFFER_LENGTH + LIBUS_RECV_BUFFER_PADDING * 2);
+        loop_ssl_data->ssl_read_output = malloc(SSL_READ_OUTPUT_LENGTH + LIBUS_RECV_BUFFER_PADDING * 2);
 
         OPENSSL_init_ssl(0, NULL);
 
