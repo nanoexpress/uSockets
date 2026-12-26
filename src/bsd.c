@@ -415,27 +415,31 @@ int bsd_recv(LIBUS_SOCKET_DESCRIPTOR fd, void *buf, int length, int flags) {
 #if !defined(_WIN32)
 #include <sys/uio.h>
 
-int bsd_write2(LIBUS_SOCKET_DESCRIPTOR fd, const char *header, int header_length, const char *payload, int payload_length) {
-    struct iovec chunks[2];
-    
-    chunks[0].iov_base = (char *)header;
-    chunks[0].iov_len = header_length;
-    chunks[1].iov_base = (char *)payload;
-    chunks[1].iov_len = payload_length;
-    
+int bsd_write3(LIBUS_SOCKET_DESCRIPTOR fd, const char *header, int header_length, const char *payload, int payload_length, const char *trailer, int trailer_length) {
+    struct iovec parts[3] = {
+        {(char *) header, (size_t) header_length},
+        {(char *) payload, (size_t) payload_length},
+        {(char *) trailer, (size_t) trailer_length}
+    };
+
     /* As bsd_send, no signal for a client that is gone */
     struct msghdr message = {0};
-    message.msg_iov = chunks;
-    message.msg_iovlen = 2;
+    message.msg_iov = parts;
+    message.msg_iovlen = trailer_length ? 3 : 2;
     return sendmsg(fd, &message, MSG_NOSIGNAL);
 }
 #else
-int bsd_write2(LIBUS_SOCKET_DESCRIPTOR fd, const char *header, int header_length, const char *payload, int payload_length) {
-    int written = bsd_send(fd, header, header_length, 0);
-    if (written == header_length) {
-        int second_write = bsd_send(fd, payload, payload_length, 0);
-        if (second_write > 0) {
-            written += second_write;
+int bsd_write3(LIBUS_SOCKET_DESCRIPTOR fd, const char *header, int header_length, const char *payload, int payload_length, const char *trailer, int trailer_length) {
+    const char *parts[3] = {header, payload, trailer};
+    int lengths[3] = {header_length, payload_length, trailer_length};
+    int written = 0;
+    for (int i = 0; i < 3 && lengths[i]; i++) {
+        int sent = bsd_send(fd, parts[i], lengths[i], 0);
+        if (sent > 0) {
+            written += sent;
+        }
+        if (sent != lengths[i]) {
+            break;
         }
     }
     return written;
