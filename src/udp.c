@@ -111,8 +111,9 @@ struct us_udp_socket_t *us_create_udp_socket(struct us_loop_t *loop, struct us_u
     }
 
     /* If buf is 0 then create one here */
+    struct us_udp_packet_buffer_t *created = 0;
     if (!buf) {
-        buf = us_create_udp_packet_buffer();
+        buf = created = us_create_udp_packet_buffer();
     }
 
     int ext_size = 0;
@@ -143,7 +144,12 @@ struct us_udp_socket_t *us_create_udp_socket(struct us_loop_t *loop, struct us_u
 
     cb->cb.cb = (void (*)(struct us_internal_callback_t *)) internal_on_udp_read;
 
-    us_poll_start((struct us_poll_t *) cb, cb->cb.loop, LIBUS_SOCKET_READABLE);
+    if (us_poll_start((struct us_poll_t *) cb, cb->cb.loop, LIBUS_SOCKET_READABLE)) {
+        bsd_close_socket(fd);
+        us_poll_free((struct us_poll_t *) cb, loop);
+        free(created);
+        return 0;
+    }
     
     return (struct us_udp_socket_t *) cb;
 }
