@@ -94,6 +94,9 @@ static void close_cb_free_poll(uv_handle_t *h) {
     if (h->data) {
         free(h->data);
         free(h);
+    } else {
+        /* us_poll_free comes later than this: it is to free both */
+        h->data = h;
     }
 }
 
@@ -119,7 +122,7 @@ void us_poll_free(struct us_poll_t *p, struct us_loop_t *loop) {
      * This means that in close_cb_free we call free on 0 with does nothing, since us_poll_stop should
      * not really free the poll. HOWEVER, if we then call us_poll_free while still closing the uv-poll,
      * we simply change back the data to point to our structure so that we actually do free it like we should. */
-    if (uv_is_closing((uv_handle_t *) p->uv_p)) {
+    if (uv_is_closing((uv_handle_t *) p->uv_p) && p->uv_p->data != p->uv_p) {
         p->uv_p->data = p;
     } else {
         free(p->uv_p);
