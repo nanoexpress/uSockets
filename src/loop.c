@@ -142,6 +142,13 @@ void us_internal_timer_sweep(struct us_loop_t *loop) {
         next_context:
         context->iterator = 0;
     }
+
+    /* Sockets in the low-priority queue are in no context's list: a timeout of theirs that is due now waits for the next sweep */
+    for (struct us_socket_t *s = loop_data->low_prio_head; s; s = s->next) {
+        if (s->timeout == s->context->timestamp) {
+            s->timeout = (s->timeout + 1) % 240;
+        }
+    }
 }
 
 /* We do not want to block the loop with tons and tons of CPU-intensive work for SSL handshakes.
