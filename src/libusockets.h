@@ -263,7 +263,8 @@ void us_poll_free(struct us_poll_t *p, struct us_loop_t *loop);
 void us_poll_init(struct us_poll_t *p, LIBUS_SOCKET_DESCRIPTOR fd, int poll_type);
 
 /* Start, change and stop polling for events */
-void us_poll_start(struct us_poll_t *p, struct us_loop_t *loop, int events);
+/* Returns 0, or a negative number when the system does not take one more to poll: then the poll is only to be freed */
+int us_poll_start(struct us_poll_t *p, struct us_loop_t *loop, int events);
 void us_poll_change(struct us_poll_t *p, struct us_loop_t *loop, int events);
 void us_poll_stop(struct us_poll_t *p, struct us_loop_t *loop);
 

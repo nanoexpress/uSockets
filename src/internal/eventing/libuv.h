@@ -32,6 +32,10 @@ struct us_loop_t {
 
     uv_prepare_t *uv_pre;
     uv_check_t *uv_check;
+
+    /* The sockets that libuv is to register when it waits next, see hold_places(). The first ones have their place held */
+    LIBUS_SOCKET_DESCRIPTOR *unregistered;
+    int unregistered_length, unregistered_capacity, held;
 };
 
 // it is no longer valid to cast a pointer to us_poll_t to a pointer of uv_poll_t

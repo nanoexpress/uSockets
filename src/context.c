@@ -265,7 +265,11 @@ struct us_listen_socket_t *us_socket_context_listen(int ssl, struct us_socket_co
 
     struct us_poll_t *p = us_create_poll(context->loop, 0, sizeof(struct us_listen_socket_t) - sizeof(struct us_poll_t));
     us_poll_init(p, listen_socket_fd, POLL_TYPE_SEMI_SOCKET);
-    us_poll_start(p, context->loop, LIBUS_SOCKET_READABLE);
+    if (us_poll_start(p, context->loop, LIBUS_SOCKET_READABLE)) {
+        bsd_close_socket(listen_socket_fd);
+        us_poll_free(p, context->loop);
+        return 0;
+    }
 
     struct us_listen_socket_t *ls = (struct us_listen_socket_t *) p;
 
@@ -296,7 +300,11 @@ struct us_listen_socket_t *us_socket_context_listen_unix(int ssl, struct us_sock
 
     struct us_poll_t *p = us_create_poll(context->loop, 0, sizeof(struct us_listen_socket_t) - sizeof(struct us_poll_t));
     us_poll_init(p, listen_socket_fd, POLL_TYPE_SEMI_SOCKET);
-    us_poll_start(p, context->loop, LIBUS_SOCKET_READABLE);
+    if (us_poll_start(p, context->loop, LIBUS_SOCKET_READABLE)) {
+        bsd_close_socket(listen_socket_fd);
+        us_poll_free(p, context->loop);
+        return 0;
+    }
 
     struct us_listen_socket_t *ls = (struct us_listen_socket_t *) p;
 
@@ -327,7 +335,11 @@ struct us_socket_t *us_socket_context_connect(int ssl, struct us_socket_context_
     /* Connect sockets are semi-sockets just like listen sockets */
     struct us_poll_t *p = us_create_poll(context->loop, 0, sizeof(struct us_socket_t) - sizeof(struct us_poll_t) + socket_ext_size);
     us_poll_init(p, connect_socket_fd, POLL_TYPE_SEMI_SOCKET);
-    us_poll_start(p, context->loop, LIBUS_SOCKET_WRITABLE);
+    if (us_poll_start(p, context->loop, LIBUS_SOCKET_WRITABLE)) {
+        bsd_close_socket(connect_socket_fd);
+        us_poll_free(p, context->loop);
+        return 0;
+    }
 
     struct us_socket_t *connect_socket = (struct us_socket_t *) p;
 
@@ -356,7 +368,11 @@ struct us_socket_t *us_socket_context_connect_unix(int ssl, struct us_socket_con
     /* Connect sockets are semi-sockets just like listen sockets */
     struct us_poll_t *p = us_create_poll(context->loop, 0, sizeof(struct us_socket_t) - sizeof(struct us_poll_t) + socket_ext_size);
     us_poll_init(p, connect_socket_fd, POLL_TYPE_SEMI_SOCKET);
-    us_poll_start(p, context->loop, LIBUS_SOCKET_WRITABLE);
+    if (us_poll_start(p, context->loop, LIBUS_SOCKET_WRITABLE)) {
+        bsd_close_socket(connect_socket_fd);
+        us_poll_free(p, context->loop);
+        return 0;
+    }
 
     struct us_socket_t *connect_socket = (struct us_socket_t *) p;
 
