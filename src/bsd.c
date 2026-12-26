@@ -761,7 +761,22 @@ LIBUS_SOCKET_DESCRIPTOR bsd_create_connect_socket_unix(const char *server_path, 
         return LIBUS_SOCKET_ERROR;
     }
 
+#ifdef _WIN32
     connect(fd, (struct sockaddr *)&server_address, size);
+#else
+    if (connect(fd, (struct sockaddr *)&server_address, size) && errno != EINPROGRESS && errno != EAGAIN) {
+        /* A path nobody listens on fails at once. The loop never hears of such a socket again on macOS, and libuv takes it
+         * for connected on Linux: in its place goes one that was reset, as its peer left without reading the byte */
+        int pair[2];
+        if (!socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) {
+            int written = write(pair[0], "", 1);
+            (void)written;
+            close(pair[1]);
+            bsd_close_socket(fd);
+            fd = bsd_set_nonblocking(apple_no_sigpipe(pair[0]));
+        }
+    }
+#endif
 
     return fd;
 }
