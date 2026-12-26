@@ -18,8 +18,52 @@
 #include "libusockets.h"
 #include "internal/internal.h"
 #include <stdlib.h>
+#include <string.h>
 
 #ifdef LIBUS_USE_LIBUV
+
+#ifdef __linux__
+#include <errno.h>
+#include <sys/epoll.h>
+#endif
+
+/* epoll takes only so many sockets of a user (fs.epoll.max_user_watches). libuv registers a socket when it waits next, not
+ * when it is started or changed, and ends the process when there is no room by then. So a socket that starts first takes the
+ * places of all that wait for that, by registering them for no events, and is refused when they do not suffice.
+ * release_places() gives them back right before libuv registers the same sockets: in its order, so the events keep theirs. */
+static void will_register(struct us_loop_t *loop, LIBUS_SOCKET_DESCRIPTOR fd) {
+#ifdef __linux__
+    if (loop->unregistered_length == loop->unregistered_capacity) {
+        loop->unregistered_capacity = loop->unregistered_capacity ? loop->unregistered_capacity * 2 : 64;
+        loop->unregistered = realloc(loop->unregistered, loop->unregistered_capacity * sizeof(LIBUS_SOCKET_DESCRIPTOR));
+    }
+    loop->unregistered[loop->unregistered_length++] = fd;
+#endif
+}
+
+static int hold_places(struct us_loop_t *loop) {
+#ifdef __linux__
+    for (; loop->held < loop->unregistered_length; loop->held++) {
+        struct epoll_event event = {0};
+        event.data.fd = loop->unregistered[loop->held];
+        /* Any other error is of one that was closed meanwhile, or is held already */
+        if (epoll_ctl(uv_backend_fd(loop->uv_loop), EPOLL_CTL_ADD, event.data.fd, &event) && (errno == ENOSPC || errno == ENOMEM)) {
+            return -errno;
+        }
+    }
+#endif
+    return 0;
+}
+
+static void release_places(struct us_loop_t *loop) {
+#ifdef __linux__
+    struct epoll_event event = {0};
+    for (int i = 0; i < loop->held; i++) {
+        epoll_ctl(uv_backend_fd(loop->uv_loop), EPOLL_CTL_DEL, loop->unregistered[i], &event);
+    }
+    loop->held = loop->unregistered_length = 0;
+#endif
+}
 
 /* uv_poll_t->data always (except for most times after calling us_poll_stop) points to the us_poll_t */
 static void poll_cb(uv_poll_t *p, int status, int events) {
@@ -29,6 +73,7 @@ static void poll_cb(uv_poll_t *p, int status, int events) {
 static void prepare_cb(uv_prepare_t *p) {
     struct us_loop_t *loop = p->data;
     us_internal_loop_pre(loop);
+    release_places(loop);
 }
 
 /* Note: libuv timers execute AFTER the post callback */
@@ -82,11 +127,23 @@ void us_poll_free(struct us_poll_t *p, struct us_loop_t *loop) {
     }
 }
 
-void us_poll_start(struct us_poll_t *p, struct us_loop_t *loop, int events) {
+int us_poll_start(struct us_poll_t *p, struct us_loop_t *loop, int events) {
     p->poll_type = us_internal_poll_type(p) | ((events & LIBUS_SOCKET_READABLE) ? POLL_TYPE_POLLING_IN : 0) | ((events & LIBUS_SOCKET_WRITABLE) ? POLL_TYPE_POLLING_OUT : 0);
 
-    uv_poll_init_socket(loop->uv_loop, p->uv_p, p->fd);
+    int error = uv_poll_init_socket(loop->uv_loop, p->uv_p, p->fd);
+    if (error) {
+        /* As one that is not closing, for us_poll_free */
+        memset(p->uv_p, 0, sizeof(uv_poll_t));
+        return error;
+    }
     uv_poll_start(p->uv_p, events, poll_cb);
+    will_register(loop, p->fd);
+    error = hold_places(loop);
+    if (error) {
+        loop->unregistered_length--;
+        us_poll_stop(p, loop);
+    }
+    return error;
 }
 
 void us_poll_change(struct us_poll_t *p, struct us_loop_t *loop, int events) {
@@ -94,6 +151,9 @@ void us_poll_change(struct us_poll_t *p, struct us_loop_t *loop, int events) {
         p->poll_type = us_internal_poll_type(p) | ((events & LIBUS_SOCKET_READABLE) ? POLL_TYPE_POLLING_IN : 0) | ((events & LIBUS_SOCKET_WRITABLE) ? POLL_TYPE_POLLING_OUT : 0);
 
         uv_poll_start(p->uv_p, events, poll_cb);
+        if (events) {
+            will_register(loop, p->fd);
+        }
     }
 }
 
@@ -136,6 +196,8 @@ struct us_loop_t *us_create_loop(void *hint, void (*wakeup_cb)(struct us_loop_t 
 
     loop->uv_loop = hint ? hint : uv_loop_new();
     loop->is_default = hint != 0;
+    loop->unregistered = 0;
+    loop->unregistered_length = loop->unregistered_capacity = loop->held = 0;
 
     loop->uv_pre = malloc(sizeof(uv_prepare_t));
     uv_prepare_init(loop->uv_loop, loop->uv_pre);
@@ -183,6 +245,7 @@ void us_loop_free(struct us_loop_t *loop) {
     }
 
     // now we can free our part
+    free(loop->unregistered);
     free(loop);
 }
 
