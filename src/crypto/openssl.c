@@ -242,7 +242,7 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
             int err = SSL_get_error(s->ssl, just_read);
 
             // as far as I know these are the only errors we want to handle
-            if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) {
+            if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE && err != SSL_ERROR_ZERO_RETURN) {
 
                 // clear per thread error queue if it may contain something
                 if (err == SSL_ERROR_SSL || err == SSL_ERROR_SYSCALL) {
@@ -259,8 +259,8 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
                     s->ssl_read_wants_write = 1;
                 }
 
-                // assume we emptied the input buffer fully or error here as well!
-                if (loop_ssl_data->ssl_read_input_length) {
+                // assume we emptied the input buffer fully or error here as well! (what follows a close_notify does not count)
+                if (loop_ssl_data->ssl_read_input_length && err != SSL_ERROR_ZERO_RETURN) {
                     return us_internal_ssl_socket_close(s, 0, NULL);
                 }
 
