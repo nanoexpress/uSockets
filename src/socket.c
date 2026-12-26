@@ -157,13 +157,17 @@ void *us_socket_get_native_handle(int ssl, struct us_socket_t *s) {
 
 /* This is not available for SSL sockets as it makes no sense. */
 int us_socket_write2(int ssl, struct us_socket_t *s, const char *header, int header_length, const char *payload, int payload_length) {
+    return us_socket_write3(ssl, s, header, header_length, payload, payload_length, 0, 0);
+}
+
+int us_socket_write3(int ssl, struct us_socket_t *s, const char *header, int header_length, const char *payload, int payload_length, const char *trailer, int trailer_length) {
 
     if (us_socket_is_closed(ssl, s) || us_socket_is_shut_down(ssl, s)) {
         return 0;
     }
 
-    int written = bsd_write2(us_poll_fd(&s->p), header, header_length, payload, payload_length);
-    if (written != header_length + payload_length) {
+    int written = bsd_write3(us_poll_fd(&s->p), header, header_length, payload, payload_length, trailer, trailer_length);
+    if (written != header_length + payload_length + trailer_length) {
         s->context->loop->data.last_write_failed = 1;
         us_poll_change(&s->p, s->context->loop, us_poll_events(&s->p) | LIBUS_SOCKET_WRITABLE);
     }

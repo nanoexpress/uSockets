@@ -86,6 +86,10 @@ int us_socket_write2(int ssl, struct us_socket_t *s, const char *header, int hea
     exit(1);
 }
 
+int us_socket_write3(int ssl, struct us_socket_t *s, const char *header, int header_length, const char *payload, int payload_length, const char *trailer, int trailer_length) {
+    exit(1);
+}
+
 char *us_socket_send_buffer(int ssl, struct us_socket_t *s) {
     return s->sendBuf;
 }
