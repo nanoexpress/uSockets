@@ -32,6 +32,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <netdb.h>
+#include <poll.h>
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -469,6 +470,13 @@ int bsd_socket_error(LIBUS_SOCKET_DESCRIPTOR fd) {
     if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (char *) &error, &length)) {
         return -1;
     }
+#ifndef _WIN32
+    /* It is told once: a send() that failed has taken it, and the socket is hung up all the same */
+    struct pollfd hangup = {.fd = fd, .events = 0};
+    if (!error && poll(&hangup, 1, 0) == 1) {
+        return ECONNRESET;
+    }
+#endif
     return error;
 }
 
