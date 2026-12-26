@@ -228,7 +228,12 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
 
         }
 
-        // no further processing of data when in shutdown state
+        // no further processing of data when in shutdown state, and not of more than this: it is counted in
+        // ssl_write_wants_read, as nothing is written any more
+        s->ssl_write_wants_read += length;
+        if (s->ssl_write_wants_read >= 16 * LIBUS_RECV_BUFFER_LENGTH) {
+            return us_internal_ssl_socket_close(s, 0, NULL);
+        }
         return s;
     }
 
