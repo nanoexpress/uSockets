@@ -158,8 +158,10 @@ void us_poll_change(struct us_poll_t *p, struct us_loop_t *loop, int events) {
 }
 
 void us_poll_stop(struct us_poll_t *p, struct us_loop_t *loop) {
+#ifdef _WIN32
     uv_poll_stop(p->uv_p);
-
+#endif
+    /* On Unix uv_close(), which follows, stops the poll itself. */
     /* We normally only want to close the poll here, not free it. But if we stop it, then quickly "free" it with
      * us_poll_free, we postpone the actual freeing to close_cb_free_poll whenever it triggers.
      * That's why we set data to null here, so that us_poll_free can reset it if needed */
