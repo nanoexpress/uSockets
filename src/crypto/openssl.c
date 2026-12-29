@@ -169,6 +169,10 @@ struct us_internal_ssl_socket_t *ssl_on_open(struct us_internal_ssl_socket_t *s,
     if (is_client) {
         SSL_set_connect_state(s->ssl);
     } else {
+#ifdef OPENSSL_IS_BORINGSSL
+        /* What only the handshake needs is freed when it is done, not with the connection */
+        SSL_set_shed_handshake_config(s->ssl, 1);
+#endif
         SSL_set_accept_state(s->ssl);
     }
 
