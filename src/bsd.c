@@ -306,6 +306,12 @@ LIBUS_SOCKET_DESCRIPTOR bsd_create_socket(int domain, int type, int protocol) {
 
     LIBUS_SOCKET_DESCRIPTOR created_fd = socket(domain, type | flags, protocol);
 
+#if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
+    /* socket() has set it; a failure goes the usual way */
+    if (created_fd != LIBUS_SOCKET_ERROR) {
+        return apple_no_sigpipe(created_fd);
+    }
+#endif
     return bsd_set_nonblocking(apple_no_sigpipe(created_fd));
 }
 
@@ -400,7 +406,12 @@ LIBUS_SOCKET_DESCRIPTOR bsd_accept_socket(LIBUS_SOCKET_DESCRIPTOR fd, struct bsd
 
     internal_finalize_bsd_addr(addr);
 
+#if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
+    /* accept4() has set it */
+    return apple_no_sigpipe(accepted_fd);
+#else
     return bsd_set_nonblocking(apple_no_sigpipe(accepted_fd));
+#endif
 }
 
 int bsd_recv(LIBUS_SOCKET_DESCRIPTOR fd, void *buf, int length, int flags) {
